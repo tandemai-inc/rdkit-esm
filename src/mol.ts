@@ -230,12 +230,19 @@ export class Mol implements Disposable {
    * @param options - Drawing options including dimensions and highlighting.
    *   When omitted, uses RDKit defaults (250×200).
    *
+   * @throws If biasTo3D is invalid or requested without an existing 3D conformer.
+   *
    * @example
    * // Default SVG
    * const svg = mol.getSVG();
    *
    * // Custom size with atom indices
    * const svg = mol.getSVG({ width: 400, height: 300, addAtomIndices: true });
+   *
+   * // Bias a 2D drawing toward this molecule's existing 3D conformation
+   * const svg = mol.getSVG({ biasTo3D: true });
+   * // Tune the balance between 3D distances and drawing readability (FLEV settings)
+   * const svg = mol.getSVG({ biasTo3D: { weight: 0.4 } });
    *
    * // With atom highlighting
    * const svg = mol.getSVG({ atoms: [0, 1, 2], highlightColour: [1, 0, 0, 1] });
@@ -249,16 +256,33 @@ export class Mol implements Disposable {
 
     const mol = this.jsMol;
     if (!options) return mol.get_svg();
-    return mol.get_svg_with_highlights(JSON.stringify(options));
+    return this.getSVGResult(options);
   }
 
+  /**
+   * Returns an SVG and its atom positions in drawing pixels, in input atom order.
+   * Supports the same options as getSVG, including biasTo3D. Neither method
+   * changes the molecule's original coordinates.
+   */
   getSVGWithDrawCoords(options?: Partial<RDKitGetSVGOptions>): {
     svg: string;
     drawCoords: [number, number][];
   } {
     const opts = { ...options, returnDrawCoords: true };
-    const resultJson = this.jsMol.get_svg_with_highlights(JSON.stringify(opts));
-    const result = JSON.parse(resultJson);
+    return JSON.parse(this.getSVGResult(opts));
+  }
+
+  private getSVGResult(
+    options: Partial<RDKitGetSVGOptions> & { returnDrawCoords?: boolean },
+  ): string {
+    const result = this.jsMol.get_svg_with_highlights(JSON.stringify(options));
+    // MinimalLib returns a diagnostic string for invalid drawing options.
+    if (
+      options.biasTo3D !== undefined &&
+      !result.startsWith(options.returnDrawCoords ? '{' : '<')
+    ) {
+      throw new Error(result);
+    }
     return result;
   }
 
@@ -698,6 +722,36 @@ export class Mol implements Disposable {
     template: Mol,
     options?: Partial<RDKitAlignedCoordsOptions>,
   ): RDKitSubstructMatch {
+    if (options?.atomMap !== undefined) {
+      if (options.referenceSmarts !== undefined || options.allowRGroups !== undefined) {
+        throw new Error('atomMap cannot be combined with referenceSmarts or allowRGroups');
+      }
+      const refs = new Set<number>(),
+        atoms = new Set<number>();
+      if (!Array.isArray(options.atomMap) || !options.atomMap.length) {
+        throw new RangeError('atomMap must contain at least one atom pair');
+      }
+      for (const pair of options.atomMap) {
+        if (
+          !Array.isArray(pair) ||
+          pair.length !== 2 ||
+          !Number.isInteger(pair[0]) ||
+          !Number.isInteger(pair[1]) ||
+          pair[0] < 0 ||
+          pair[0] >= template.numAtoms ||
+          pair[1] < 0 ||
+          pair[1] >= this.numAtoms ||
+          refs.has(pair[0]) ||
+          atoms.has(pair[1])
+        ) {
+          throw new RangeError(
+            'atomMap requires unique, in-range template and molecule atom indices',
+          );
+        }
+        refs.add(pair[0]);
+        atoms.add(pair[1]);
+      }
+    }
     const matchJson = this.jsMol.generate_aligned_coords(
       template.jsMol,
       JSON.stringify(options ?? {}),
@@ -754,7 +808,8 @@ export class Mol implements Disposable {
   drawToCanvas(canvas: HTMLCanvasElement, options?: Partial<RDKitGetSVGOptions>): void {
     const mol = this.jsMol;
     if (options) {
-      mol.draw_to_canvas_with_highlights(canvas, JSON.stringify(options));
+      const problem = mol.draw_to_canvas_with_highlights(canvas, JSON.stringify(options));
+      if (options.biasTo3D !== undefined && problem) throw new Error(problem);
     } else {
       mol.draw_to_canvas(canvas, -1, -1);
     }
