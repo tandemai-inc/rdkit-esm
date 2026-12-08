@@ -477,7 +477,7 @@ export type RDKitDepictionDetails = {
    */
   wedgeBonds: boolean;
   /**
-   * Force use of existing coordinates rather than generating new ones
+   * Force generation of new 2D coordinates. Ignored when biasTo3D is enabled.
    */
   forceCoords: boolean;
   /**
@@ -996,6 +996,14 @@ export type RDKitRemoveHsOptions = {
 };
 
 export type RDKitAlignedCoordsOptions = {
+  /** Explicit [template atom index, molecule atom index] pairs, both zero-based.
+   * Constrains exactly these atoms, including a caller-selected symmetric match.
+   * No chemical matching is performed for an explicit map. The caller must supply
+   * chemically valid correspondence. Cannot be combined with referenceSmarts or
+   * allowRGroups. All indices must be distinct on each side and in range.
+   * Omit to use automatic matching. The wrapper also accepts a dense
+   * `number[]` map, see `RDKitAtomMap`. */
+  atomMap: [number, number][];
   useCoordGen: boolean;
   referenceSmarts: string;
   allowRGroups: boolean;

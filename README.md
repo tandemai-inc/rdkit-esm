@@ -51,6 +51,69 @@ if (mol) {
 }
 ```
 
+### Drawing from a 3D conformation
+
+Pass `biasTo3D: true` to generate a readable SVG biased toward a molecule's
+existing 3D conformation, for example a ligand extracted from a crystal structure:
+
+```ts
+using ligand = rdkit.getMol(ligandMolblock, { throwOnError: true });
+const svg = ligand.getSVG({ biasTo3D: true, width: 600, height: 400, throwOnError: true });
+
+// Interaction anchors use the coordinates from that same drawing.
+const drawing = ligand.getSVGWithDrawCoords({ biasTo3D: true, throwOnError: true });
+// drawing.svg; drawing.drawCoords[atomIndex] = [x, y] in SVG pixels
+```
+
+This uses `Compute2DCoordsMimicDistmat` with fixed weight **0.4**, **200 samples**,
+seed **25**, and the molecule's rotatable-bond count for flips per sample. These
+settings follow Coot's [FLEV weight](https://github.com/pemsley/coot/blob/97c818748ee464282ff41a7b82d83263df36d183/pli/flev.cc#L803)
+and [depiction sampling](https://github.com/pemsley/coot/blob/97c818748ee464282ff41a7b82d83263df36d183/lidia-core/rdkit-interface.cc#L2664).
+They are internal constants, not configurable drawing options. The fixed seed
+makes repeated draws reproducible for the same molecule, atom order and RDKit
+version. Hydrogen atoms retain their identities, but their distances do not
+influence the bias.
+
+Collision repair is always enabled with the bias. Local angle adjustments
+preserve bonds and rings and limit relative RMS change in heavy-atom pair
+distances to 15%. If clashes remain, a broader search uses alternative bond
+arrangements, ring templates, standard RDKit coordinates and CoordGen. This
+fallback prioritizes clearance, then distance agreement; it can reshape rings
+and exceed the local bound. Both stages preserve defined alkene stereochemistry.
+Clear fragments bypass the broader search. Conventional bridged-ring crossings
+receive transparent gaps, and crowded attached-H labels are reoriented away
+from unrelated bonds. These finite searches do not guarantee a clash-free
+drawing for every possible molecule.
+
+Only a temporary drawing copy changes. The original conformers, atom order and
+chemical identity remain intact. The first conformer must exist and be marked
+as 3D, with coordinates in ångströms; otherwise the drawing fails: `getSVG`
+returns `null`, or throws an `RDKitOperationError` with `throwOnError: true`.
+The bias uses interatomic distances, not a direct projection or viewing-angle
+constraint. It lays out its own coordinates and regenerates wedges for them, so
+the types reject `forceCoords` and `useMolBlockWedging` alongside it. Omit
+`biasTo3D` or set it to `false` for ordinary drawing. The option is supported by
+`getSVG`, `getSVGWithDrawCoords` and `drawToCanvas`.
+
+For an analog series, constrain a shared scaffold to a reference's existing **2D**
+coordinates using `analog.generateAlignedCoords(reference, { atomMap })`.
+`atomMap` takes either of two zero-based shapes:
+
+- `number[]`, where `atomMap[referenceAtomIndex] = analogAtomIndex`: the layout of
+  `analog.getSubstructMatch(reference).atoms`, which can be passed as is. It must
+  map every reference atom.
+- `[referenceAtomIndex, analogAtomIndex]` pairs, to constrain only some reference
+  atoms.
+
+The caller chooses the chemical correspondence, for example by resolving symmetric
+substructure matches using aligned 3D poses. RDKit fixes those atoms and builds
+the remaining structure around them. This mutates the analog's conformer, so use
+a copy to preserve its original pose. Omit `atomMap` for automatic matching.
+The types reject `referenceSmarts` and `allowRGroups` alongside it, since they
+only affect automatic matching. An invalid map fails like any other alignment: the
+result is `null`, or with `throwOnError: true` an `RDKitOperationError` whose message
+gives the reason.
+
 ### Important note about code bundling
 
 If your application deployment involves a build step, the bundler requires a hint about
@@ -101,7 +164,7 @@ Wraps a single molecule with a typed, camelCase API.
 - **Fingerprints** — `getMorganFp()`, `getMaccsFp()`, `getPatternFp()`, `getTopologicalTorsionFp()`, `getRdkitFp()`, `getAtomPairFp()` (each also available as `…AsUint8Array()`)
 - **Descriptors** — `getDescriptors()` returns MW, ClogP, HBA, HBD, ring counts, etc.
 - **Substructure** — `getSubstructMatch(query)`, `getSubstructMatches(query)`
-- **Drawing** — `getSVG(options?)`, `drawToCanvas(canvas, ...)`
+- **Drawing** — `getSVG(options?)`, `getSVGWithDrawCoords(options?)`, `drawToCanvas(canvas, options?)`. On failure (e.g. invalid options), `getSVG` returns `null` and `drawToCanvas` returns `false`; pass `throwOnError: true` to throw an `RDKitOperationError` instead
 - **Coordinates** — `setNewCoords()`, `generateAlignedCoords(template, options?)`
 - **Mutations** — `addHs()` / `removeHs()`, `convertToAromaticForm()` / `convertToKekuleForm()`, `combineWith()`, `zipWith()`
 - **Properties** — `hasProp()`, `getProp()`, `setProp()`, `clearProp()`, `getPropMap()`
